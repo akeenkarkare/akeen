@@ -39,7 +39,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Akeen Karkare — physics, software, hardware",
     description:
-      "Stony Brook physics + EE. Builder of YeetCode, Asteroid (70k+ users), AI exoplanet detection, and Jetson robotics. Cards float in a hand-written N-body gravity field.",
+      "Stony Brook physics + EE. Builder of YeetCode, Asteroid (70k+ users), AI exoplanet detection, and Jetson robotics. Featuring a drivable drift-game island.",
     url: SITE_URL,
     siteName: "Akeen Karkare",
     type: "website",

@@ -1,5 +1,5 @@
-import HomeRouter from "@/components/HomeRouter";
+import Landing from "@/components/Landing";
 
 export default function Page() {
-  return <HomeRouter />;
+  return <Landing />;
 }
