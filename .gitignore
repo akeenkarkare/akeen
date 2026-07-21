@@ -16,7 +16,8 @@ dist/
 .env.*.local
 .env.development
 .env.production
-.env.example
+# NOTE: .env.example is intentionally NOT ignored — it's the committed
+# template (placeholder values only, no secrets) that README points at.
 
 
 # Vercel
