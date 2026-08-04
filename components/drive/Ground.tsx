@@ -113,8 +113,6 @@ function scatter() {
       0,
       Math.sin(ang) * r,
     ];
-    // keep the bowling alley clear (lane + walls + a margin for the run-up)
-    if (Math.hypot(pos[0] - 46, pos[2] - 10) < 17) continue;
     if (rand() > 0.3) out.push({ kind: "tree", pos, scale: 0.85 + rand() * 0.7 });
     else out.push({ kind: "rock", pos, scale: 0.6 + rand() * 0.9 });
   }

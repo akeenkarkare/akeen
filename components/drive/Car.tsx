@@ -5,6 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { carState, resetCar } from "./carState";
 import { ISLAND_RADIUS, WALLS } from "./colliders";
+import { updateDriftScore, noteCrash } from "./driftScore";
 import type { Controls } from "./useControls";
 
 const CAR_RADIUS = 0.9; // collision footprint against walls
@@ -94,6 +95,7 @@ export default function Car({ controls, color = "#ef4444", rtx = false }: CarPro
       carState.pos.z = nz * ISLAND_RADIUS;
       const vdotn = carState.vel.x * nx + carState.vel.z * nz;
       if (vdotn > 0) {
+        noteCrash(vdotn); // hard shoreline hit forfeits the drift chain
         // remove outward component + a bit extra so it reads as a bounce
         carState.vel.x -= nx * vdotn * 1.5;
         carState.vel.z -= nz * vdotn * 1.5;
@@ -108,9 +110,11 @@ export default function Car({ controls, color = "#ef4444", rtx = false }: CarPro
       const pz = w.hz + CAR_RADIUS - Math.abs(dz);
       if (px > 0 && pz > 0) {
         if (px < pz) {
+          noteCrash(Math.abs(carState.vel.x));
           carState.pos.x += Math.sign(dx || 1) * px;
           carState.vel.x *= -0.25;
         } else {
+          noteCrash(Math.abs(carState.vel.z));
           carState.pos.z += Math.sign(dz || 1) * pz;
           carState.vel.z *= -0.25;
         }
@@ -123,6 +127,7 @@ export default function Car({ controls, color = "#ef4444", rtx = false }: CarPro
       new THREE.Vector3(Math.cos(carState.heading), 0, -Math.sin(carState.heading))
     ) || 1);
     carState.drifting = Math.abs(carState.slip) > 2.2;
+    updateDriftScore(dt, carState.drifting, carState.slip, sp);
 
     // --- drive the meshes ---
     if (group.current) {

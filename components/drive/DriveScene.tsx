@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -9,14 +9,13 @@ import { EffectComposer, Bloom, Vignette, SMAA } from "@react-three/postprocessi
 import Car from "./Car";
 import Ground from "./Ground";
 import Track from "./Track";
-import BowlingAlley from "./BowlingAlley";
 import Dust from "./Dust";
 import FollowCam from "./FollowCam";
-import ProjectMarker, { type DriveProject } from "./ProjectMarker";
+import { driftScore } from "./driftScore";
 import { useControls } from "./useControls";
-import { makeTrackCurve, pointAndAngle } from "./trackData";
 
 const SUN: [number, number, number] = [-60, 12, -80];
+const MONO = "var(--font-mono), ui-monospace, monospace";
 
 /**
  * RTX mode raises material metalness, but metals with no environment map
@@ -40,26 +39,9 @@ function EnvReflections({ enabled }: { enabled: boolean }) {
   return null;
 }
 
-// Projects live as checkpoint gates spaced around the track loop (t in [0,1)).
-const PROJECTS: { project: DriveProject; t: number }[] = [
-  { project: { id: "yeetcode", title: "YeetCode", tag: "Startup", color: "#fde68a" }, t: 0.07 },
-  { project: { id: "gamma", title: "g4-gamma-finder", tag: "Nuclear research", color: "#7dd3fc" }, t: 0.4 },
-  { project: { id: "asteroid", title: "Asteroid", tag: "70k-user bot", color: "#fca5a5" }, t: 0.72 },
-];
-
 export default function DriveScene() {
   const controls = useControls();
   const [rtx, setRtx] = useState(false);
-  const [active, setActive] = useState<DriveProject | null>(null);
-
-  // Resolve each project's gate to a point + facing on the track spline.
-  const gates = useMemo(() => {
-    const curve = makeTrackCurve();
-    return PROJECTS.map(({ project, t }) => {
-      const { p, angle } = pointAndAngle(curve, t);
-      return { project, position: [p.x, 0, p.z] as [number, number, number], angle };
-    });
-  }, []);
 
   // r3f measures its container on mount; if that first measure comes back 0
   // (can happen when this is a dynamically-imported, fixed-position canvas),
@@ -111,19 +93,8 @@ export default function DriveScene() {
           <EnvReflections enabled={rtx} />
           <Ground rtx={rtx} />
           <Track rtx={rtx} />
-          <BowlingAlley rtx={rtx} />
           <Car controls={controls} color="#ef4444" rtx={rtx} />
           <Dust />
-          {gates.map((g) => (
-            <ProjectMarker
-              key={g.project.id}
-              project={g.project}
-              position={g.position}
-              angle={g.angle}
-              onEnter={setActive}
-              onExit={(proj) => setActive((cur) => (cur?.id === proj.id ? null : cur))}
-            />
-          ))}
 
           <FollowCam />
           <AdaptiveDpr pixelated />
@@ -140,21 +111,14 @@ export default function DriveScene() {
         </Suspense>
       </Canvas>
 
-      <Hud rtx={rtx} setRtx={setRtx} active={active} />
+      <Hud rtx={rtx} setRtx={setRtx} />
+      <DriftHud />
     </div>
   );
 }
 
-function Hud({
-  rtx,
-  setRtx,
-  active,
-}: {
-  rtx: boolean;
-  setRtx: (v: boolean) => void;
-  active: DriveProject | null;
-}) {
-  const mono = "var(--font-mono), ui-monospace, monospace";
+function Hud({ rtx, setRtx }: { rtx: boolean; setRtx: (v: boolean) => void }) {
+  const mono = MONO;
   return (
     <>
       {/* top bar */}
@@ -231,31 +195,107 @@ function Hud({
         <b>WASD / arrows</b> drive&nbsp;·&nbsp;<b>space</b> handbrake (drift)&nbsp;·&nbsp;<b>R</b> reset
       </div>
 
-      {/* active project card */}
-      {active && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 70,
-            left: "50%",
-            transform: "translateX(-50%)",
-            fontFamily: mono,
-            background: "rgba(10,12,18,0.86)",
-            color: "#fafafa",
-            padding: "14px 20px",
-            borderRadius: 12,
-            border: `1px solid ${active.color}`,
-            textAlign: "center",
-            minWidth: 220,
-          }}
-        >
-          <div style={{ fontSize: 10, letterSpacing: 1.5, color: active.color, textTransform: "uppercase" }}>
-            {active.tag}
-          </div>
-          <div style={{ fontSize: 18, fontWeight: 600, marginTop: 3 }}>{active.title}</div>
-          <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 6 }}>press E to open (coming soon)</div>
-        </div>
-      )}
     </>
+  );
+}
+
+/**
+ * Drift-score overlay. Reads the mutable driftScore module on its own rAF and
+ * writes straight to the DOM — zero React re-renders at 60fps.
+ */
+function DriftHud() {
+  const totalRef = useRef<HTMLDivElement>(null);
+  const chainRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const s = driftScore;
+      if (totalRef.current) {
+        totalRef.current.textContent = String(Math.round(s.total)).padStart(6, "0");
+      }
+      if (chainRef.current) {
+        if (s.chain > 0) {
+          chainRef.current.style.opacity = "1";
+          chainRef.current.textContent = `+${Math.round(s.chain)}  ×${s.mult}`;
+          chainRef.current.style.color =
+            s.mult >= 4 ? "#f59e0b" : s.mult >= 2 ? "#eab308" : "#374151";
+          chainRef.current.style.transform = `translateX(-50%) scale(${1 + Math.min(s.mult, 5) * 0.04})`;
+        } else {
+          chainRef.current.style.opacity = "0";
+        }
+      }
+      if (popRef.current) {
+        if (s.bankFlash > 0) {
+          popRef.current.style.opacity = String(Math.min(1, s.bankFlash / 0.4));
+          popRef.current.textContent = `+${s.lastBank} banked`;
+          popRef.current.style.color = "#15803d";
+        } else if (s.crashFlash > 0) {
+          popRef.current.style.opacity = String(Math.min(1, s.crashFlash / 0.4));
+          popRef.current.textContent = "chain lost!";
+          popRef.current.style.color = "#b91c1c";
+        } else {
+          popRef.current.style.opacity = "0";
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  return (
+    <div style={{ pointerEvents: "none", fontFamily: MONO }}>
+      {/* banked total — top centre pill */}
+      <div
+        style={{
+          position: "absolute",
+          top: 16,
+          left: "50%",
+          transform: "translateX(-50%)",
+          textAlign: "center",
+          background: "rgba(255,255,255,0.62)",
+          backdropFilter: "blur(6px)",
+          border: "1px solid rgba(0,0,0,0.08)",
+          borderRadius: 10,
+          padding: "6px 18px 8px",
+        }}
+      >
+        <div style={{ fontSize: 9.5, letterSpacing: 2, color: "#6b7280" }}>DRIFT SCORE</div>
+        <div ref={totalRef} style={{ fontSize: 24, fontWeight: 600, color: "#0a0c12", lineHeight: 1.1 }}>
+          000000
+        </div>
+      </div>
+      {/* live chain — grows with multiplier */}
+      <div
+        ref={chainRef}
+        style={{
+          position: "absolute",
+          top: 78,
+          left: "50%",
+          transform: "translateX(-50%)",
+          fontSize: 17,
+          fontWeight: 600,
+          opacity: 0,
+          transition: "opacity 120ms",
+          textShadow: "0 1px 8px rgba(255,255,255,0.7)",
+        }}
+      />
+      {/* bank / crash popup */}
+      <div
+        ref={popRef}
+        style={{
+          position: "absolute",
+          top: 106,
+          left: "50%",
+          transform: "translateX(-50%)",
+          fontSize: 14,
+          fontWeight: 600,
+          opacity: 0,
+          textShadow: "0 1px 8px rgba(255,255,255,0.7)",
+        }}
+      />
+    </div>
   );
 }
