@@ -6,6 +6,8 @@ import * as THREE from "three";
 import { carState, resetCar } from "./carState";
 import { ISLAND_RADIUS, WALLS } from "./colliders";
 import { updateDriftScore, noteCrash } from "./driftScore";
+import { net } from "./net";
+import CarBody from "./CarBody";
 import type { Controls } from "./useControls";
 
 const CAR_RADIUS = 0.9; // collision footprint against walls
@@ -121,6 +123,24 @@ export default function Car({ controls, color = "#ef4444", rtx = false }: CarPro
       }
     }
 
+    // --- player bumps: local impulse away from overlapping remote cars ---
+    // (each client shoves only itself — no authority needed, feels symmetric)
+    const now = performance.now();
+    for (const p of net.players.values()) {
+      const bx = carState.pos.x - p.rx;
+      const bz = carState.pos.z - p.rz;
+      const bd = Math.hypot(bx, bz);
+      if (bd < 1.7 && now - p.lastBump > 300) {
+        p.lastBump = now;
+        const nx = bd > 0.001 ? bx / bd : 1;
+        const nz = bd > 0.001 ? bz / bd : 0;
+        const theirSp = Math.hypot(p.vx, p.vz);
+        const shove = THREE.MathUtils.clamp((sp + theirSp) * 0.35, 3, 12);
+        carState.vel.x += nx * shove;
+        carState.vel.z += nz * shove;
+      }
+    }
+
     // bookkeeping for camera / dust / lean
     carState.speed = sp;
     carState.slip = latComp.length() * Math.sign(carState.vel.dot(
@@ -153,89 +173,15 @@ export default function Car({ controls, color = "#ef4444", rtx = false }: CarPro
     }
   });
 
-  const bodyMat = (
-    <meshStandardMaterial
-      color={color}
-      metalness={rtx ? 0.65 : 0.3}
-      roughness={rtx ? 0.25 : 0.5}
-    />
-  );
-
   return (
     <group ref={group}>
-      <group ref={body}>
-        {/* chassis */}
-        <mesh castShadow position={[0, 0.35, 0]}>
-          <boxGeometry args={[1.1, 0.4, 2.2]} />
-          {bodyMat}
-        </mesh>
-        {/* cabin */}
-        <mesh castShadow position={[0, 0.68, -0.1]}>
-          <boxGeometry args={[0.9, 0.42, 1.1]} />
-          <meshStandardMaterial
-            color="#1f2937"
-            metalness={rtx ? 0.6 : 0.2}
-            roughness={rtx ? 0.2 : 0.6}
-          />
-        </mesh>
-        {/* windshield glint */}
-        <mesh position={[0, 0.7, 0.46]} rotation={[0.5, 0, 0]}>
-          <planeGeometry args={[0.72, 0.34]} />
-          <meshStandardMaterial
-            color="#a5f3fc"
-            metalness={0.9}
-            roughness={0.05}
-            emissive="#0891b2"
-            emissiveIntensity={rtx ? 0.4 : 0.15}
-          />
-        </mesh>
-        {/* spoiler */}
-        <mesh castShadow position={[0, 0.66, -1.06]}>
-          <boxGeometry args={[1.0, 0.06, 0.28]} />
-          {bodyMat}
-        </mesh>
-        {/* headlights */}
-        <mesh position={[0.34, 0.36, 1.11]}>
-          <boxGeometry args={[0.18, 0.12, 0.05]} />
-          <meshStandardMaterial color="#fff7d6" emissive="#fde68a" emissiveIntensity={rtx ? 2 : 0.8} />
-        </mesh>
-        <mesh position={[-0.34, 0.36, 1.11]}>
-          <boxGeometry args={[0.18, 0.12, 0.05]} />
-          <meshStandardMaterial color="#fff7d6" emissive="#fde68a" emissiveIntensity={rtx ? 2 : 0.8} />
-        </mesh>
-        {/* tail lights */}
-        <mesh position={[0.34, 0.4, -1.11]}>
-          <boxGeometry args={[0.16, 0.1, 0.05]} />
-          <meshStandardMaterial color="#7f1d1d" emissive="#ef4444" emissiveIntensity={rtx ? 2.5 : 1} />
-        </mesh>
-        <mesh position={[-0.34, 0.4, -1.11]}>
-          <boxGeometry args={[0.16, 0.1, 0.05]} />
-          <meshStandardMaterial color="#7f1d1d" emissive="#ef4444" emissiveIntensity={rtx ? 2.5 : 1} />
-        </mesh>
-      </group>
-
-      {/* wheels — front two are ref'd so they steer + spin */}
-      <Wheel ref={wheelFL} position={[0.62, 0.28, 0.75]} rtx={rtx} />
-      <Wheel ref={wheelFR} position={[-0.62, 0.28, 0.75]} rtx={rtx} />
-      <Wheel position={[0.62, 0.28, -0.75]} rtx={rtx} />
-      <Wheel position={[-0.62, 0.28, -0.75]} rtx={rtx} />
+      <CarBody
+        color={color}
+        rtx={rtx}
+        bodyRef={body}
+        wheelFLRef={wheelFL}
+        wheelFRRef={wheelFR}
+      />
     </group>
   );
 }
-
-const Wheel = ({
-  ref,
-  position,
-  rtx,
-}: {
-  ref?: React.RefObject<THREE.Group | null>;
-  position: [number, number, number];
-  rtx?: boolean;
-}) => (
-  <group ref={ref} position={position}>
-    <mesh castShadow rotation={[0, 0, Math.PI / 2]}>
-      <cylinderGeometry args={[0.28, 0.28, 0.24, 16]} />
-      <meshStandardMaterial color="#0b0b0d" roughness={rtx ? 0.4 : 0.8} metalness={0.1} />
-    </mesh>
-  </group>
-);

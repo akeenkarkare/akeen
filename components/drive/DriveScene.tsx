@@ -11,8 +11,12 @@ import Ground from "./Ground";
 import Track from "./Track";
 import Dust from "./Dust";
 import FollowCam from "./FollowCam";
+import RemoteCars from "./RemoteCars";
 import { driftScore } from "./driftScore";
+import { getIdentity, type Identity } from "./identity";
+import { connectRoom, disconnectRoom, net } from "./net";
 import { useControls } from "./useControls";
+import { useReducer } from "react";
 
 const SUN: [number, number, number] = [-60, 12, -80];
 const MONO = "var(--font-mono), ui-monospace, monospace";
@@ -42,6 +46,13 @@ function EnvReflections({ enabled }: { enabled: boolean }) {
 export default function DriveScene() {
   const controls = useControls();
   const [rtx, setRtx] = useState(false);
+  const [identity] = useState(getIdentity);
+
+  // join the island room; leave on unmount (guarded against strict-mode remounts)
+  useEffect(() => {
+    connectRoom(identity);
+    return () => disconnectRoom();
+  }, [identity]);
 
   // r3f measures its container on mount; if that first measure comes back 0
   // (can happen when this is a dynamically-imported, fixed-position canvas),
@@ -93,7 +104,8 @@ export default function DriveScene() {
           <EnvReflections enabled={rtx} />
           <Ground rtx={rtx} />
           <Track rtx={rtx} />
-          <Car controls={controls} color="#ef4444" rtx={rtx} />
+          <Car controls={controls} color={identity.color} rtx={rtx} />
+          <RemoteCars rtx={rtx} />
           <Dust />
 
           <FollowCam />
@@ -113,6 +125,58 @@ export default function DriveScene() {
 
       <Hud rtx={rtx} setRtx={setRtx} />
       <DriftHud />
+      <OnlinePill identity={identity} />
+    </div>
+  );
+}
+
+/** Bottom-left: who you are + how many drivers share the island right now. */
+function OnlinePill({ identity }: { identity: Identity }) {
+  const [, force] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    net.listeners.add(force);
+    // connection state can change without a roster event — poll it lazily
+    const iv = setInterval(force, 2000);
+    return () => {
+      net.listeners.delete(force);
+      clearInterval(iv);
+    };
+  }, []);
+
+  const online = net.connected ? net.players.size + 1 : 0;
+  return (
+    <div
+      style={{
+        position: "absolute",
+        bottom: 18,
+        left: 18,
+        fontFamily: MONO,
+        fontSize: 11.5,
+        color: "#1f2937",
+        background: "rgba(255,255,255,0.62)",
+        backdropFilter: "blur(6px)",
+        padding: "7px 12px",
+        borderRadius: 10,
+        border: "1px solid rgba(0,0,0,0.08)",
+        pointerEvents: "none",
+        display: "flex",
+        alignItems: "center",
+        gap: 7,
+      }}
+    >
+      <span
+        style={{
+          width: 9,
+          height: 9,
+          borderRadius: 9,
+          background: identity.color,
+          display: "inline-block",
+        }}
+      />
+      <span>{identity.name}</span>
+      <span style={{ color: "#6b7280" }}>
+        · {net.connected ? `${online} online` : "offline (solo)"}
+      </span>
     </div>
   );
 }
